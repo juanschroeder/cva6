@@ -521,8 +521,29 @@ module cva6_tlb
     return count;
   endfunction
 
-  assert property (@(posedge clk_i) (countSetBits(lu_hit) <= 1))
+`ifndef SYNTHESIS
+  integer multihit_entry;
+`endif
+  // With translation disabled, ASIDs are ignored and the lookup is unused.
+  // Keep the fatal check for every cycle with either translation stage on.
+  assert property (@(posedge clk_i)
+      !(s_st_enbl_i || g_st_enbl_i) || (countSetBits(lu_hit) <= 1))
   else begin
+`ifndef SYNTHESIS
+    // Print before $error, which may terminate simulation immediately.
+    $display("TLB multihit %m time=%0t: access=%b vaddr=%h asid=%h s_translation=%b g_translation=%b virtual=%b hits=%h",
+             $time, lu_access_i, lu_vaddr_i, lu_asid_i,
+             s_st_enbl_i, g_st_enbl_i, v_i, lu_hit);
+    for (multihit_entry = 0; multihit_entry < TLB_ENTRIES; multihit_entry++) begin
+      if (lu_hit[multihit_entry]) begin
+        $display("  entry[%0d] tag=%h content=%h", multihit_entry, tags_q[multihit_entry], content_q[multihit_entry]);
+        $display("    valid=%b asid=%h vpn=%h page=%h global=%b pte=%h gpte=%h",
+                 tags_q[multihit_entry].valid, tags_q[multihit_entry].asid, tags_q[multihit_entry].vpn,
+                 tags_q[multihit_entry].is_page, content_q[multihit_entry].pte.g,
+                 content_q[multihit_entry].pte, content_q[multihit_entry].gpte);
+      end
+    end
+`endif
     $error("More then one hit in TLB!");
     $stop();
   end

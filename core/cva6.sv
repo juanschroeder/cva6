@@ -1909,18 +1909,22 @@ module cva6
 `else
 
   int f;
+  bit trace_enabled;
   logic [63:0] cycles;
 
   initial begin
     string fn;
-    $sformat(fn, "trace_hart_%0.0f.dasm", hart_id_i);
-    f = $fopen(fn, "w");
+    trace_enabled = $test$plusargs("CVA6_TRACE");
+    if (trace_enabled) begin
+      $sformat(fn, "trace_hart_%0.0f.dasm", hart_id_i);
+      f = $fopen(fn, "w");
+    end
   end
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (~rst_ni) begin
       cycles <= 0;
-    end else begin
+    end else if (trace_enabled) begin
       byte mode = "";
       if (CVA6Cfg.DebugEn && debug_mode) mode = "D";
       else begin
@@ -1957,7 +1961,7 @@ module cva6
   end
 
   final begin
-    $fclose(f);
+    if (trace_enabled) $fclose(f);
   end
 `endif  // VERILATOR
   //pragma translate_on

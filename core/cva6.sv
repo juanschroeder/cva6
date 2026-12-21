@@ -567,6 +567,8 @@ module cva6
   logic stall_st_pending_ex;
   logic no_st_pending_ex;
   logic no_st_pending_commit;
+  logic dcache_fence_commit_cache;
+  logic dcache_fence_ack_cache_commit;
   logic shared_tlb_flush_busy_ex;
   logic amo_valid_commit;
   // ACCEL Commit
@@ -1190,6 +1192,12 @@ module cva6
   // used e.g. for fence instructions.
   assign no_st_pending_commit = no_st_pending_ex & dcache_commit_wbuffer_empty;
 
+  if (!(CVA6Cfg.DCacheType inside {config_pkg::HPDCACHE_WT,
+                                  config_pkg::HPDCACHE_WB,
+                                  config_pkg::HPDCACHE_WT_WB})) begin : gen_no_hpd_fence
+    assign dcache_fence_ack_cache_commit = 1'b0;
+  end
+
   commit_stage #(
       .CVA6Cfg(CVA6Cfg),
       .exception_t(exception_t),
@@ -1222,6 +1230,8 @@ module cva6
       .commit_tran_id_o                   (lsu_commit_trans_id),
       .amo_valid_commit_o                 (amo_valid_commit),
       .no_st_pending_i                    (no_st_pending_commit),
+      .dcache_fence_o                     (dcache_fence_commit_cache),
+      .dcache_fence_ack_i                 (dcache_fence_ack_cache_commit),
       .shared_tlb_flush_busy_i            (shared_tlb_flush_busy_ex),
       .commit_csr_o                       (csr_commit_commit_ex),
       .fence_i_o                          (fence_i_commit_controller),
@@ -1604,6 +1614,9 @@ module cva6
         .dcache_enable_i      (dcache_en_csr),
         .dcache_flush_i       (dcache_flush_ctrl_cache),
         .dcache_flush_ack_o   (dcache_flush_ack_cache_ctrl),
+        .dcache_fence_i       (dcache_fence_commit_cache),
+        .dcache_fence_ack_o   (dcache_fence_ack_cache_commit),
+        .pipeline_flush_i     (flush_ctrl_ex),
         .dcache_miss_o        (dcache_miss_cache_perf),
         .dcache_scrub_enable_i(dcache_scrub_en_csr),
         .dcache_scrub_period_i(dcache_scrub_period_csr),

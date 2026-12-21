@@ -46,6 +46,10 @@ module cva6_hpdcache_if_adapter
     //  Dcache flush signal
     input  logic cva6_dcache_flush_i,
     output logic cva6_dcache_flush_ack_o,
+    // Level request held until acknowledgement or an architectural pipeline flush.
+    input logic cva6_dcache_fence_i,
+    output logic cva6_dcache_fence_ack_o,
+    input logic pipeline_flush_i,
 
     //  Request port to the L1 Dcache
     output logic                        hpdcache_req_valid_o,
@@ -65,7 +69,9 @@ module cva6_hpdcache_if_adapter
   //  {{{
   typedef enum {
     FLUSH_IDLE,
-    FLUSH_PEND
+    FLUSH_PEND,
+    FENCE_PEND,
+    FENCE_ACK
   } flush_fsm_t;
 
   logic hpdcache_req_is_uncacheable;
@@ -78,6 +84,8 @@ module cva6_hpdcache_if_adapter
     //  LOAD request
     //  {{{
     if (IsLoadPort == 1'b1) begin : load_port_gen
+      assign cva6_dcache_flush_ack_o = 1'b0;
+      assign cva6_dcache_fence_ack_o = 1'b0;
       assign hpdcache_req_is_uncacheable = !config_pkg::is_inside_cacheable_regions(
           CVA6Cfg,
           {
@@ -144,6 +152,7 @@ module cva6_hpdcache_if_adapter
       hpdcache_req_t                         hpdcache_req_flush;
 
       flush_fsm_t flush_fsm_q, flush_fsm_d;
+      logic fence_cancelled_q;
 
       logic forward_store, forward_amo, forward_flush;
       hpdcache_pkg::hpdcache_req_op_t store_op;
@@ -153,14 +162,23 @@ module cva6_hpdcache_if_adapter
       always_ff @(posedge clk_i or negedge rst_ni) begin : flush_ff
         if (!rst_ni) begin
           flush_fsm_q <= FLUSH_IDLE;
+          fence_cancelled_q <= 1'b0;
         end else begin
           flush_fsm_q <= flush_fsm_d;
+          if (flush_fsm_q == FLUSH_IDLE) begin
+            fence_cancelled_q <= 1'b0;
+          end else if (pipeline_flush_i || !cva6_dcache_fence_i) begin
+            // Drain an accepted CMO even if an interrupt/exception squashes its
+            // instruction. Its response must not acknowledge a later FENCE.
+            fence_cancelled_q <= 1'b1;
+          end
         end
       end
 
       always_comb begin : flush_comb
         forward_flush = 1'b0;
         cva6_dcache_flush_ack_o = 1'b0;
+        cva6_dcache_fence_ack_o = 1'b0;
 
         flush_fsm_d = flush_fsm_q;
 
@@ -170,6 +188,14 @@ module cva6_hpdcache_if_adapter
               forward_flush = 1'b1;
               if (hpdcache_req_ready_i) begin
                 flush_fsm_d = FLUSH_PEND;
+              end
+            // HPDcache blocks request acceptance while its uncached handler waits
+            // for downstream R/B, so earlier MMIO also completes before this CMO.
+            end else if (cva6_dcache_fence_i && !pipeline_flush_i &&
+                         !forward_store && !forward_amo) begin
+              forward_flush = 1'b1;
+              if (hpdcache_req_ready_i) begin
+                flush_fsm_d = FENCE_PEND;
               end
             end
           end
@@ -181,7 +207,24 @@ module cva6_hpdcache_if_adapter
               end
             end
           end
+          FENCE_PEND: begin
+            if (hpdcache_rsp_valid_i && hpdcache_rsp_i.tid == '0) begin
+              // Register completion before allowing retirement. This also lets a
+              // simultaneous pipeline flush cancel the waiter without a loop
+              // through the retirement-triggered pipeline flush itself.
+              if (fence_cancelled_q || pipeline_flush_i || !cva6_dcache_fence_i)
+                flush_fsm_d = FLUSH_IDLE;
+              else
+                flush_fsm_d = FENCE_ACK;
+            end
+          end
+          FENCE_ACK: begin
+            cva6_dcache_fence_ack_o = 1'b1;
+            if (pipeline_flush_i || !cva6_dcache_fence_i)
+              flush_fsm_d = FLUSH_IDLE;
+          end
           default: begin
+            flush_fsm_d = FLUSH_IDLE;
           end
         endcase
       end
@@ -274,10 +317,8 @@ module cva6_hpdcache_if_adapter
               size: cva6_req_i.data_size,
               sid: hpdcache_req_sid_i,
               tid: '0,
-              need_rsp:
-              store_op
-              !=
-              hpdcache_pkg::HPDCACHE_REQ_STORE,  // CMO requests need a response
+              // Ordinary stores are nonblocking; architectural barriers use CMO_FENCE.
+              need_rsp: (store_op != hpdcache_pkg::HPDCACHE_REQ_STORE),
               phys_indexed: 1'b1,
               addr_tag: cva6_req_i.address_tag,
               pma: '{
@@ -291,12 +332,11 @@ module cva6_hpdcache_if_adapter
               addr_offset: '0,
               addr_tag: '0,
               wdata: '0,
-              op:
-              InvalidateOnFlush
-              ?
-              hpdcache_pkg::HPDCACHE_REQ_CMO_FLUSH_INVAL_ALL
-              :
-              hpdcache_pkg::HPDCACHE_REQ_CMO_FLUSH_ALL,
+              op: cva6_dcache_flush_i
+                  ? (InvalidateOnFlush
+                     ? hpdcache_pkg::HPDCACHE_REQ_CMO_FLUSH_INVAL_ALL
+                     : hpdcache_pkg::HPDCACHE_REQ_CMO_FLUSH_ALL)
+                  : hpdcache_pkg::HPDCACHE_REQ_CMO_FENCE,
               be: '0,
               size: '0,
               sid: hpdcache_req_sid_i,
@@ -336,10 +376,12 @@ module cva6_hpdcache_if_adapter
         assign amo_resp_word = hpdcache_rsp_i.rdata[0];
       end
 
-      assign cva6_req_o.data_rvalid = hpdcache_rsp_valid_i && (hpdcache_rsp_i.tid != '1);
+      // Fence responses belong to the commit handshake, not the CBO/store queue.
+      assign cva6_req_o.data_rvalid = hpdcache_rsp_valid_i && (hpdcache_rsp_i.tid != '1) &&
+                                      (flush_fsm_q != FENCE_PEND);
       assign cva6_req_o.data_rdata = hpdcache_rsp_i.rdata;
       assign cva6_req_o.data_rid = hpdcache_rsp_i.tid;
-      assign cva6_req_o.data_gnt = hpdcache_req_ready_i;
+      assign cva6_req_o.data_gnt = hpdcache_req_ready_i && !forward_flush;
 
       assign cva6_amo_resp.ack = hpdcache_rsp_valid_i && (hpdcache_rsp_i.tid == '1);
       assign cva6_amo_resp.result = amo_is_word ? {{32{amo_resp_word[31]}}, amo_resp_word}

@@ -179,15 +179,16 @@ module store_buffer
     if (commit_queue_q[commit_read_pointer_q].valid && !stall_st_pending_i && !commit_queue_q[commit_read_pointer_q].wait_rvalid) begin
       req_port_o.data_req = 1'b1;
       if (req_port_i.data_gnt) begin
-        if (commit_queue_q[commit_read_pointer_q].cbo_op == ariane_pkg::CBO_NONE || req_port_i.data_rvalid) begin
+        if (commit_queue_q[commit_read_pointer_q].cbo_op == ariane_pkg::CBO_NONE ||
+            req_port_i.data_rvalid) begin
           // not CBO or rvalid as well -> we can evict it from the commit buffer
           // check for rvalid is technically superfluous, as CBO latency is >= 1 cycle, but check it anyway just to be safe
           commit_queue_n[commit_read_pointer_q].valid = 1'b0;
           // advance the read_pointer
           commit_read_pointer_n = commit_read_pointer_q + 1'b1;
           commit_status_cnt--;
-        end else if (commit_queue_q[commit_read_pointer_q].cbo_op != ariane_pkg::CBO_NONE) begin
-          // CBO and have gotten data grant -> proceed to wait for rvalid
+        end else begin
+          // CBO: accepted, now wait for completion.
           commit_queue_n[commit_read_pointer_q].wait_rvalid = 1'b1;
         end
       end
@@ -205,9 +206,6 @@ module store_buffer
         commit_status_cnt--;
       end
     end
-
-    // we ignore the rvalid signal for now as we assume that the store
-    // happened if we got a grant
 
     // shift the store request from the speculative buffer to the non-speculative
     if (commit_i) begin

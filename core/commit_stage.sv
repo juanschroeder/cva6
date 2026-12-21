@@ -74,6 +74,9 @@ module commit_stage
     output logic amo_valid_commit_o,
     // No store is pending - EX_STAGE
     input logic no_st_pending_i,
+    // Order accepted WB stores before retiring a memory barrier - DCACHE
+    output logic dcache_fence_o,
+    input logic dcache_fence_ack_i,
     // Commit the pending CSR instruction - EX_STAGE
     output logic commit_csr_o,
     // Flush I$ and pipeline - CONTROLLER
@@ -139,8 +142,13 @@ module commit_stage
   // -------------------
   // Commit Instruction
   // -------------------
+  logic fence_can_commit;
   logic tlb_flush_can_commit;
-  assign tlb_flush_can_commit = no_st_pending_i && !shared_tlb_flush_busy_i;
+  // Emptying the committed store queue only means HPDcache accepted its stores.
+  // CMO_FENCE completes their replay/ownership work without writing back dirty lines.
+  assign fence_can_commit = no_st_pending_i &&
+      ((CVA6Cfg.DCacheType != config_pkg::HPDCACHE_WB) || dcache_fence_ack_i);
+  assign tlb_flush_can_commit = fence_can_commit && !shared_tlb_flush_busy_i;
   // write register file or commit instruction in LSU or CSR Buffer
   always_comb begin : commit
     // default assignments
@@ -159,6 +167,7 @@ module commit_stage
     csr_wdata_o = {CVA6Cfg.XLEN{1'b0}};
     fence_i_o = 1'b0;
     fence_o = 1'b0;
+    dcache_fence_o = 1'b0;
     sfence_vma_o = 1'b0;
     hfence_vvma_o = 1'b0;
     hfence_gvma_o = 1'b0;
@@ -176,6 +185,15 @@ module commit_stage
         end
       end else begin
         commit_ack_o[0] = 1'b1;
+
+        // Submit the barrier only after all older committed stores reached HPDcache.
+        // FENCE.I and translation fences need the same data-ordering prerequisite;
+        // their existing instruction-cache/TLB maintenance remains unchanged.
+        dcache_fence_o = (CVA6Cfg.DCacheType == config_pkg::HPDCACHE_WB) &&
+            no_st_pending_i && !commit_drop_i[0] &&
+            ((commit_instr_i[0].op inside {FENCE, FENCE_I}) ||
+             (CVA6Cfg.RVS && commit_instr_i[0].op == SFENCE_VMA) ||
+             (CVA6Cfg.RVH && (commit_instr_i[0].op inside {HFENCE_VVMA, HFENCE_GVMA})));
 
         if (CVA6Cfg.RVZCMP && commit_instr_i[0].is_macro_instr && commit_instr_i[0].is_last_macro_instr)
           commit_macro_ack[0] = 1'b1;
@@ -283,9 +301,9 @@ module commit_stage
         // and the private dcache. This is the most expensive instruction.
         if (commit_instr_i[0].op == FENCE_I || (flush_dcache_i && CVA6Cfg.DCacheType == config_pkg::WB && commit_instr_i[0].fu != STORE)) begin
           if (!commit_drop_i[0]) begin
-            commit_ack_o[0] = no_st_pending_i;
+            commit_ack_o[0] = fence_can_commit;
             // tell the controller to flush the I$
-            fence_i_o = no_st_pending_i;
+            fence_i_o = fence_can_commit;
           end
         end
         // ------------------
@@ -295,9 +313,9 @@ module commit_stage
         // from interrupt service routine
         if (commit_instr_i[0].op == FENCE) begin
           if (!commit_drop_i[0]) begin
-            commit_ack_o[0] = no_st_pending_i;
-            // tell the controller to flush the D$
-            fence_o = no_st_pending_i;
+            commit_ack_o[0] = fence_can_commit;
+            // The existing pipeline flush discards younger speculative load results.
+            fence_o = fence_can_commit;
           end
         end
         // ------------------

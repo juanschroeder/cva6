@@ -67,6 +67,10 @@ module cva6_hpdcache_wrapper
     input  logic dcache_flush_i,
     // Flush acknowledge - CONTROLLER
     output logic dcache_flush_ack_o,
+    // Architectural data-ordering barrier; pipeline flush cancels its CPU waiter.
+    input logic dcache_fence_i,
+    output logic dcache_fence_ack_o,
+    input logic pipeline_flush_i,
     // Load or store miss - PERF_COUNTERS
     output logic dcache_miss_o,
 
@@ -197,6 +201,9 @@ module cva6_hpdcache_wrapper
 
           .cva6_dcache_flush_i    (1'b0),
           .cva6_dcache_flush_ack_o(  /* unused */),
+          .cva6_dcache_fence_i    (1'b0),
+          .cva6_dcache_fence_ack_o(  /* unused */),
+          .pipeline_flush_i      (1'b0),
 
           .hpdcache_req_valid_o(dcache_req_valid[r]),
           .hpdcache_req_ready_i(dcache_req_ready[r]),
@@ -235,6 +242,9 @@ module cva6_hpdcache_wrapper
 
         .cva6_dcache_flush_i    (dcache_flush_i),
         .cva6_dcache_flush_ack_o(dcache_flush_ack_o),
+        .cva6_dcache_fence_i    (dcache_fence_i),
+        .cva6_dcache_fence_ack_o(dcache_fence_ack_o),
+        .pipeline_flush_i      (pipeline_flush_i),
 
         .hpdcache_req_valid_o(dcache_req_valid[NumPorts-1]),
         .hpdcache_req_ready_i(dcache_req_ready[NumPorts-1]),

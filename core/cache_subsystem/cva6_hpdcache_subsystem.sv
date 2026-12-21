@@ -101,6 +101,10 @@ module cva6_hpdcache_subsystem
     input logic dcache_flush_i,
     // Flush acknowledge - CONTROLLER
     output logic dcache_flush_ack_o,
+    // Architectural data-ordering barrier; pipeline flush cancels its CPU waiter.
+    input logic dcache_fence_i,
+    output logic dcache_fence_ack_o,
+    input logic pipeline_flush_i,
     // Load or store miss - PERF_COUNTERS
     output logic dcache_miss_o,
     // Data cache scrubber enable - CSR_REGFILE
@@ -369,6 +373,9 @@ module cva6_hpdcache_subsystem
       .dcache_enable_i(dcache_enable_i),
       .dcache_flush_i(dcache_flush_i),
       .dcache_flush_ack_o(dcache_flush_ack_o),
+      .dcache_fence_i(dcache_fence_i),
+      .dcache_fence_ack_o(dcache_fence_ack_o),
+      .pipeline_flush_i(pipeline_flush_i),
       .dcache_miss_o(dcache_miss_o),
       .dcache_amo_req_i(dcache_amo_req_i),
       .dcache_amo_resp_o(dcache_amo_resp_o),

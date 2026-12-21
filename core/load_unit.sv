@@ -651,10 +651,10 @@ module load_unit
   addr_offset1 :
   assert property (@(posedge clk_i) disable iff (~rst_ni)
         (ldbuf_w && !lsu_ctrl_i.is_speculative_load
-            && (ldbuf_wdata.operation inside {ariane_pkg::LW, ariane_pkg::LWU})
+            && (ldbuf_wdata.operation inside {ariane_pkg::LH, ariane_pkg::LHU})
         )
-      |->  (ldbuf_wdata.operation inside {ariane_pkg::LH, ariane_pkg::LHU}) |-> ldbuf_wdata.address_offset < 7)
-  else $warning(1, "invalid address offset used with {LH, LHU}");
+      |->  ldbuf_wdata.address_offset < 7)
+  else $warning("invalid address offset used with {LH, LHU}");
   addr_offset2 :
   assert property (@(posedge clk_i) disable iff (~rst_ni)
         (ldbuf_w && !lsu_ctrl_i.is_speculative_load

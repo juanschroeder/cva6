@@ -1921,6 +1921,8 @@ module cva6
   // mock tracer for Verilator, to be used with spike-dasm
 `else
 
+`ifdef CVA6_INSTR_TRACE
+
   int f;
   bit trace_enabled;
   logic [63:0] cycles;
@@ -1976,6 +1978,7 @@ module cva6
   final begin
     if (trace_enabled) $fclose(f);
   end
+`endif  // CVA6_INSTR_TRACE
 `endif  // VERILATOR
   //pragma translate_on
 
